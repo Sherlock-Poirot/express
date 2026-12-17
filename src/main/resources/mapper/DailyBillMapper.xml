@@ -85,6 +85,146 @@
         </foreach>
     </update>
 
+    <select id="selectCustomerStatistics" resultType="com.express.yto.dto.CustomerStatisticsDTO">
+        SELECT
+            b.customer_name AS customerName,
+            b.customer_code AS customerCode,
+            COUNT(*) AS totalCount,
+            ROUND(SUM(IFNULL(b.charge_weight, 0)) / COUNT(*), 2) AS avgWeight,
+            ROUND(COUNT(*) / t.total_count, 4) AS proportion,
+            ROUND(SUM(CASE WHEN b.charge_weight IS NOT NULL AND b.charge_weight &lt;= 0.5 THEN 1 ELSE 0 END) / COUNT(*), 4) AS weight05Percent,
+            ROUND(SUM(CASE WHEN b.charge_weight &gt; 0.5 AND b.charge_weight &lt;= 1.0 THEN 1 ELSE 0 END) / COUNT(*), 4) AS weight10Percent,
+            ROUND(SUM(CASE WHEN b.charge_weight &gt; 1.0 AND b.charge_weight &lt;= 1.5 THEN 1 ELSE 0 END) / COUNT(*), 4) AS weight15Percent,
+            ROUND(SUM(CASE WHEN b.charge_weight &gt; 1.5 AND b.charge_weight &lt;= 2.0 THEN 1 ELSE 0 END) / COUNT(*), 4) AS weight20Percent,
+            ROUND(SUM(CASE WHEN b.charge_weight &gt; 2.0 AND b.charge_weight &lt;= 3.0 THEN 1 ELSE 0 END) / COUNT(*), 4) AS weight30Percent,
+            ROUND(SUM(CASE WHEN b.charge_weight &gt; 3.0 THEN 1 ELSE 0 END) / COUNT(*), 4) AS weightOver30Percent,
+            ROUND(SUM(CASE WHEN pa.area_num = 1 THEN 1 ELSE 0 END) / COUNT(*), 4) AS area1Percent,
+            ROUND(SUM(CASE WHEN pa.area_num = 2 THEN 1 ELSE 0 END) / COUNT(*), 4) AS area2Percent,
+            ROUND(SUM(CASE WHEN pa.area_num = 3 THEN 1 ELSE 0 END) / COUNT(*), 4) AS area3Percent,
+            ROUND(SUM(CASE WHEN pa.area_num = 4 THEN 1 ELSE 0 END) / COUNT(*), 4) AS area4Percent,
+            ROUND(SUM(CASE WHEN pa.area_num = 5 THEN 1 ELSE 0 END) / COUNT(*), 4) AS area5Percent,
+            <if test="date != null">
+            CASE
+                WHEN yc.yesterday_count IS NULL OR yc.yesterday_count = 0 THEN NULL
+                ELSE ROUND(COUNT(*) / yc.yesterday_count - 1, 4)
+            END AS dayOnDayRatio,
+            </if>
+            <if test="date == null">
+            NULL AS dayOnDayRatio,
+            </if>
+            ROUND(SUM(IFNULL(b.total_amount, 0)), 2) AS totalAmount,
+            ROUND(SUM(IFNULL(b.customer_fee, 0)), 2) AS customerFee,
+            0 AS rebateAmount,
+            ROUND(SUM(IFNULL(b.customer_fee, 0)) - SUM(IFNULL(b.total_amount, 0)), 2) AS profit
+        FROM t_daily_bill b
+        CROSS JOIN (
+            SELECT COUNT(*) AS total_count
+            FROM t_daily_bill
+            <where>
+                <if test="date != null">
+                    charge_date = #{date}
+                </if>
+            </where>
+        ) t
+        LEFT JOIN (
+            SELECT
+                p.settle_province,
+                (
+                    SELECT a.area_num
+                    FROM t_area a
+                    WHERE a.company_id = 'yto_576017'
+                      AND a.area_city IS NOT NULL
+                      AND a.area_city LIKE CONCAT('%', p.settle_province, '%')
+                    ORDER BY a.id
+                    LIMIT 1
+                ) AS area_num
+            FROM (
+                SELECT DISTINCT settle_province
+                FROM t_daily_bill
+                <where>
+                    settle_province IS NOT NULL AND settle_province != ''
+                    <if test="date != null">
+                        AND charge_date = #{date}
+                    </if>
+                </where>
+            ) p
+        ) pa ON pa.settle_province = b.settle_province
+        <if test="date != null">
+        LEFT JOIN (
+            SELECT customer_code, COUNT(*) AS yesterday_count
+            FROM t_daily_bill
+            WHERE charge_date = #{yesterday}
+            GROUP BY customer_code
+        ) yc ON yc.customer_code = b.customer_code
+        </if>
+        <where>
+            b.customer_code IS NOT NULL AND b.customer_code != ''
+            <if test="date != null">
+                AND b.charge_date = #{date}
+            </if>
+        </where>
+        GROUP BY b.customer_code, b.customer_name, t.total_count
+        <if test="date != null">
+            , yc.yesterday_count
+        </if>
+        ORDER BY COUNT(*) DESC
+    </select>
+
+    <select id="selectCustomerStatisticsSummary" resultType="com.express.yto.dto.CustomerStatisticsSummaryDTO">
+        SELECT
+            COUNT(*) AS totalCount,
+            COUNT(DISTINCT CASE
+                WHEN b.customer_code IS NOT NULL AND b.customer_code != ''
+                THEN CONCAT(b.customer_code, '_', IFNULL(b.customer_name, ''))
+            END) AS customerCount,
+            ROUND(COALESCE(SUM(IFNULL(b.charge_weight, 0)), 0) / COUNT(*), 2) AS avgWeight,
+            ROUND(COALESCE(SUM(IFNULL(b.total_amount, 0)), 0), 2) AS totalAmount,
+            ROUND(COALESCE(SUM(IFNULL(b.customer_fee, 0)), 0), 2) AS totalCustomerFee
+        FROM t_daily_bill b
+        <where>
+            <if test="date != null">
+                b.charge_date = #{date}
+            </if>
+        </where>
+    </select>
+
+    <select id="sumBaseRebate" resultType="java.math.BigDecimal">
+        SELECT
+            COALESCE(SUM(GREATEST(0, cnt - IFNULL(base_amount, 0)) * IFNULL(amount, 0)), 0) AS baseRebate
+        FROM (
+            SELECT
+                p.id,
+                p.base_amount,
+                p.amount,
+                COUNT(b.id) AS cnt
+            FROM t_policy p
+            LEFT JOIN t_daily_bill b
+                   ON b.charge_weight IS NOT NULL
+                  <if test="date != null">
+                      AND b.charge_date = #{date}
+                  </if>
+                  AND (p.weight_left IS NULL OR b.charge_weight &gt;= p.weight_left)
+                  AND (p.weight_right IS NULL OR b.charge_weight &lt; p.weight_right)
+                  AND (b.customer_name IS NULL OR b.customer_name NOT IN ('圣强', '程志远'))
+            WHERE p.policy_type = 1
+            GROUP BY p.id, p.base_amount, p.amount
+        ) x
+    </select>
+
+    <select id="countDynamicRebateBills" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM t_daily_bill b
+        <where>
+            b.charge_weight IS NOT NULL
+            AND b.charge_weight &gt;= 0
+            AND b.charge_weight &lt; 3
+            AND (b.customer_name IS NULL OR b.customer_name NOT IN ('圣强', '程志远'))
+            <if test="date != null">
+                AND b.charge_date = #{date}
+            </if>
+        </where>
+    </select>
+
     <select id="selectRegionDistribution" resultType="com.express.yto.dto.RegionDistributionDTO">
         SELECT
             settle_province as province,

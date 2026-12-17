@@ -1,6 +1,8 @@
 package com.express.yto.dao;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.express.yto.dto.CustomerStatisticsDTO;
+import com.express.yto.dto.CustomerStatisticsSummaryDTO;
 import com.express.yto.model.DailyBill;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -31,4 +33,13 @@ public interface DailyBillMapper extends BaseMapper<DailyBill> {
 
     @Select("SELECT COUNT(*) FROM t_daily_bill WHERE charge_date = #{date}")
     Long countByDate(@Param("date") LocalDate date);
+
+    List<CustomerStatisticsDTO> selectCustomerStatistics(@Param("date") LocalDate date,
+                                                         @Param("yesterday") LocalDate yesterday);
+
+    CustomerStatisticsSummaryDTO selectCustomerStatisticsSummary(@Param("date") LocalDate date);
+
+    BigDecimal sumBaseRebate(@Param("date") LocalDate date);
+
+    Long countDynamicRebateBills(@Param("date") LocalDate date);
 }

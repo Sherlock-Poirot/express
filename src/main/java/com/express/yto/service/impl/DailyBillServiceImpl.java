@@ -21,8 +21,6 @@ import com.express.yto.factory.FileHandlerFactory;
 import com.express.yto.model.DailyBill;
 import com.express.yto.model.Policy;
 import com.express.yto.model.Prepayment;
-import com.express.yto.model.Area;
-import com.express.yto.service.AreaService;
 import com.express.yto.service.DailyBillService;
 import com.express.yto.service.EmployeeService;
 import com.express.yto.service.ExcelFileHandler;
@@ -30,7 +28,6 @@ import com.express.yto.service.PolicyService;
 import com.express.yto.service.PrepaymentService;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
@@ -68,9 +65,6 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
     private PrepaymentService prepaymentService;
 
     @Autowired
-    private AreaService areaService;
-
-    @Autowired
     private PolicyService policyService;
 
     private static final DateTimeFormatter[] DATE_FORMATTERS = {
@@ -80,9 +74,6 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
             DateTimeFormatter.ofPattern("yyyy/M/d")
     };
     private static final int BATCH_SIZE = 1000;
-
-    // 排除统计的客户名称列表
-    private static final List<String> EXCLUDED_CUSTOMER_NAMES = Arrays.asList("圣强", "程志远");
 
     @Override
     @Transactional
@@ -559,158 +550,8 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
     @Override
     public List<CustomerStatisticsDTO> getCustomerStatistics(LocalDate date) {
         log.info("开始查询客户统计数据, 日期: {}", date);
-
-        QueryWrapper<DailyBill> queryWrapper = new QueryWrapper<>();
-        if (date != null) {
-            queryWrapper.eq("charge_date", date);
-        }
-
-        List<DailyBill> billList = list(queryWrapper);
-        if (billList.isEmpty()) {
-            log.info("未找到账单数据");
-            return new ArrayList<>();
-        }
-
-        List<Area> areaList = areaService.list(new QueryWrapper<Area>().eq("company_id", "yto_576017"));
-
-        Map<String, List<DailyBill>> billByCustomerMap = billList.stream()
-                .filter(bill -> bill.getCustomerCode() != null && !bill.getCustomerCode().isEmpty())
-                .collect(Collectors.groupingBy(bill -> bill.getCustomerCode() + "_" + bill.getCustomerName()));
-
-        int totalCount = billList.size();
-
-        List<CustomerStatisticsDTO> resultList = new ArrayList<>();
-
-        for (Map.Entry<String, List<DailyBill>> entry : billByCustomerMap.entrySet()) {
-            String key = entry.getKey();
-            String customerCode = key.split("_")[0];
-            String customerName = key.substring(key.indexOf("_") + 1);
-            List<DailyBill> customerBills = entry.getValue();
-
-            CustomerStatisticsDTO dto = new CustomerStatisticsDTO();
-            dto.setCustomerCode(customerCode);
-            dto.setCustomerName(customerName);
-
-            int customerCount = customerBills.size();
-            dto.setTotalCount(customerCount);
-
-            BigDecimal totalWeight = customerBills.stream()
-                    .map(bill -> bill.getChargeWeight() != null ? bill.getChargeWeight() : BigDecimal.ZERO)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            BigDecimal avgWeight = customerCount > 0 ? totalWeight.divide(BigDecimal.valueOf(customerCount), 2, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO;
-            dto.setAvgWeight(avgWeight);
-
-            BigDecimal proportion = totalCount > 0 ? BigDecimal.valueOf(customerCount).divide(BigDecimal.valueOf(totalCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO;
-            dto.setProportion(proportion);
-
-            int weight05Count = 0, weight10Count = 0, weight15Count = 0, weight20Count = 0, weight30Count = 0, weightOver30Count = 0;
-            for (DailyBill bill : customerBills) {
-                BigDecimal weight = bill.getChargeWeight();
-                if (weight == null) {
-                    continue;
-                }
-                int compare05 = weight.compareTo(BigDecimal.valueOf(0.5));
-                int compare10 = weight.compareTo(BigDecimal.valueOf(1.0));
-                int compare15 = weight.compareTo(BigDecimal.valueOf(1.5));
-                int compare20 = weight.compareTo(BigDecimal.valueOf(2.0));
-                int compare30 = weight.compareTo(BigDecimal.valueOf(3.0));
-
-                if (compare05 <= 0) {
-                    weight05Count++;
-                } else if (compare10 <= 0) {
-                    weight10Count++;
-                } else if (compare15 <= 0) {
-                    weight15Count++;
-                } else if (compare20 <= 0) {
-                    weight20Count++;
-                } else if (compare30 <= 0) {
-                    weight30Count++;
-                } else {
-                    weightOver30Count++;
-                }
-            }
-
-            dto.setWeight05Percent(customerCount > 0 ? BigDecimal.valueOf(weight05Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setWeight10Percent(customerCount > 0 ? BigDecimal.valueOf(weight10Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setWeight15Percent(customerCount > 0 ? BigDecimal.valueOf(weight15Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setWeight20Percent(customerCount > 0 ? BigDecimal.valueOf(weight20Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setWeight30Percent(customerCount > 0 ? BigDecimal.valueOf(weight30Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setWeightOver30Percent(customerCount > 0 ? BigDecimal.valueOf(weightOver30Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-
-            int area1Count = 0, area2Count = 0, area3Count = 0, area4Count = 0, area5Count = 0;
-            for (DailyBill bill : customerBills) {
-                String destProvince = bill.getSettleProvince();
-                if (destProvince == null || destProvince.isEmpty()) {
-                    continue;
-                }
-
-                Area matchedArea = null;
-                for (Area area : areaList) {
-                    String areaCity = area.getAreaCity();
-                    if (areaCity != null && areaCity.contains(destProvince)) {
-                        matchedArea = area;
-                        break;
-                    }
-                }
-
-                if (matchedArea != null) {
-                    Integer areaNum = matchedArea.getAreaNum();
-                    if (areaNum != null) {
-                        switch (areaNum) {
-                            case 1: area1Count++; break;
-                            case 2: area2Count++; break;
-                            case 3: area3Count++; break;
-                            case 4: area4Count++; break;
-                            case 5: area5Count++; break;
-                        }
-                    }
-                }
-            }
-
-            dto.setArea1Percent(customerCount > 0 ? BigDecimal.valueOf(area1Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setArea2Percent(customerCount > 0 ? BigDecimal.valueOf(area2Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setArea3Percent(customerCount > 0 ? BigDecimal.valueOf(area3Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setArea4Percent(customerCount > 0 ? BigDecimal.valueOf(area4Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-            dto.setArea5Percent(customerCount > 0 ? BigDecimal.valueOf(area5Count).divide(BigDecimal.valueOf(customerCount), 4, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO);
-
-            BigDecimal totalAmount = customerBills.stream()
-                    .map(bill -> bill.getTotalAmount() != null ? bill.getTotalAmount() : BigDecimal.ZERO)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            dto.setTotalAmount(totalAmount);
-
-            BigDecimal customerFee = customerBills.stream()
-                    .map(bill -> bill.getCustomerFee() != null ? bill.getCustomerFee() : BigDecimal.ZERO)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            dto.setCustomerFee(customerFee);
-
-            // 返利（估算）- 暂时返回0，实际返利计算在汇总中统一处理
-            BigDecimal rebateAmount = BigDecimal.ZERO;
-            dto.setRebateAmount(rebateAmount);
-
-            // 盈利 = 客户中转费 + 返利 - 成本
-            BigDecimal profit = customerFee.add(rebateAmount).subtract(totalAmount);
-            dto.setProfit(profit);
-
-            if (date != null) {
-                LocalDate yesterday = date.minusDays(1);
-                QueryWrapper<DailyBill> yesterdayQuery = new QueryWrapper<>();
-                yesterdayQuery.eq("charge_date", yesterday);
-                yesterdayQuery.eq("customer_code", customerCode);
-                int yesterdayCount = (int) count(yesterdayQuery);
-
-                BigDecimal dayOnDayRatio = null;
-                if (yesterdayCount > 0 && customerCount > 0) {
-                    dayOnDayRatio = BigDecimal.valueOf(customerCount).divide(BigDecimal.valueOf(yesterdayCount), 4, BigDecimal.ROUND_HALF_UP)
-                            .subtract(BigDecimal.ONE);
-                }
-                dto.setDayOnDayRatio(dayOnDayRatio);
-            }
-
-            resultList.add(dto);
-        }
-
-        resultList.sort((a, b) -> b.getTotalCount() - a.getTotalCount());
-
+        LocalDate yesterday = date != null ? date.minusDays(1) : null;
+        List<CustomerStatisticsDTO> resultList = baseMapper.selectCustomerStatistics(date, yesterday);
         log.info("客户统计查询完成，共{}个客户", resultList.size());
         return resultList;
     }
@@ -719,13 +560,8 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
     public CustomerStatisticsSummaryDTO getCustomerStatisticsSummary(LocalDate date) {
         log.info("开始查询客户统计汇总数据, 日期: {}", date);
 
-        QueryWrapper<DailyBill> queryWrapper = new QueryWrapper<>();
-        if (date != null) {
-            queryWrapper.eq("charge_date", date);
-        }
-
-        List<DailyBill> billList = list(queryWrapper);
-        if (billList.isEmpty()) {
+        CustomerStatisticsSummaryDTO summary = baseMapper.selectCustomerStatisticsSummary(date);
+        if (summary == null || summary.getTotalCount() == null || summary.getTotalCount() == 0) {
             log.info("未找到账单数据");
             CustomerStatisticsSummaryDTO emptySummary = new CustomerStatisticsSummaryDTO();
             emptySummary.setCustomerCount(0);
@@ -741,47 +577,26 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
             return emptySummary;
         }
 
-        CustomerStatisticsSummaryDTO summary = new CustomerStatisticsSummaryDTO();
+        int totalCount = summary.getTotalCount();
+        BigDecimal totalAmount = summary.getTotalAmount() != null ? summary.getTotalAmount() : BigDecimal.ZERO;
+        BigDecimal totalCustomerFee = summary.getTotalCustomerFee() != null ? summary.getTotalCustomerFee() : BigDecimal.ZERO;
 
-        int totalCount = billList.size();
-        summary.setTotalCount(totalCount);
-
-        Map<String, List<DailyBill>> billByCustomerMap = billList.stream()
-                .filter(bill -> bill.getCustomerCode() != null && !bill.getCustomerCode().isEmpty())
-                .collect(Collectors.groupingBy(bill -> bill.getCustomerCode() + "_" + bill.getCustomerName()));
-        summary.setCustomerCount(billByCustomerMap.size());
-
-        BigDecimal totalWeight = billList.stream()
-                .map(bill -> bill.getChargeWeight() != null ? bill.getChargeWeight() : BigDecimal.ZERO)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal avgWeight = totalCount > 0 ? totalWeight.divide(BigDecimal.valueOf(totalCount), 2, BigDecimal.ROUND_HALF_UP) : BigDecimal.ZERO;
-        summary.setAvgWeight(avgWeight);
-
-        BigDecimal totalAmount = billList.stream()
-                .map(bill -> bill.getTotalAmount() != null ? bill.getTotalAmount() : BigDecimal.ZERO)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        summary.setTotalAmount(totalAmount);
-
-        BigDecimal totalCustomerFee = billList.stream()
-                .map(bill -> bill.getCustomerFee() != null ? bill.getCustomerFee() : BigDecimal.ZERO)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        summary.setTotalCustomerFee(totalCustomerFee);
-
-        // 计算基数返利（估算）- 排除指定客户（圣强、程志远）
-        List<DailyBill> rebateBillList = billList.stream()
-                .filter(bill -> !EXCLUDED_CUSTOMER_NAMES.contains(bill.getCustomerName()))
-                .collect(Collectors.toList());
-        BigDecimal baseRebateAmount = calculateBaseRebate(rebateBillList);
-        summary.setEstimatedRebateAmount(baseRebateAmount != null ? baseRebateAmount : BigDecimal.ZERO);
+        // 基数返利（估算）- 排除指定客户（圣强、程志远），由 SQL 按政策区间聚合
+        BigDecimal baseRebateAmount = baseMapper.sumBaseRebate(date);
+        if (baseRebateAmount == null) {
+            baseRebateAmount = BigDecimal.ZERO;
+        }
+        summary.setEstimatedRebateAmount(baseRebateAmount);
         log.info("基数返利（估算）汇总: {}", baseRebateAmount);
 
-        // 计算动态返利（估算）- 使用同样排除客户的运单列表
-        BigDecimal dynamicRebateAmount = calculateDynamicRebate(rebateBillList);
+        // 动态返利（估算）- 只统计 0-3kg 运单数量
+        Long weight0To3Count = baseMapper.countDynamicRebateBills(date);
+        BigDecimal dynamicRebateAmount = calculateDynamicRebate(weight0To3Count != null ? weight0To3Count : 0L);
         summary.setDynamicRebateAmount(dynamicRebateAmount != null ? dynamicRebateAmount : BigDecimal.ZERO);
         log.info("动态返利（估算）汇总: {}", dynamicRebateAmount);
 
         // 总返利 = 基数返利 + 动态返利
-        BigDecimal totalRebateAmount = (baseRebateAmount != null ? baseRebateAmount : BigDecimal.ZERO)
+        BigDecimal totalRebateAmount = baseRebateAmount
                 .add(dynamicRebateAmount != null ? dynamicRebateAmount : BigDecimal.ZERO);
         summary.setTotalRebateAmount(totalRebateAmount);
 
@@ -793,17 +608,13 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
         BigDecimal totalProfit = totalCustomerFee.add(totalRebateAmount)
                 .subtract(totalAmount)
                 .add(fixedPolicyFee != null ? fixedPolicyFee : BigDecimal.ZERO);
-        summary.setTotalProfit(totalProfit);
 
         if (date != null) {
             LocalDate yesterday = date.minusDays(1);
-
-            QueryWrapper<DailyBill> yesterdayQuery = new QueryWrapper<>();
-            yesterdayQuery.eq("charge_date", yesterday);
-            int yesterdayTotalCount = (int) count(yesterdayQuery);
+            Long yesterdayTotalCount = baseMapper.countByDate(yesterday);
 
             BigDecimal avgDayOnDayRatio = null;
-            if (yesterdayTotalCount > 0) {
+            if (yesterdayTotalCount != null && yesterdayTotalCount > 0) {
                 avgDayOnDayRatio = BigDecimal.valueOf(totalCount)
                         .divide(BigDecimal.valueOf(yesterdayTotalCount), 4, BigDecimal.ROUND_HALF_UP)
                         .subtract(BigDecimal.ONE);
@@ -812,10 +623,10 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
         } else {
             summary.setAvgDayOnDayRatio(null);
         }
-        
+
         // 查询物料费用
         BigDecimal materialFee = BigDecimal.valueOf(summary.getTotalCount()).multiply(new BigDecimal("1.56"));
-        summary.setMaterialFee(materialFee != null ? materialFee : BigDecimal.ZERO);
+        summary.setMaterialFee(materialFee);
         summary.setTotalProfit(totalProfit.subtract(materialFee));
 
         log.info("客户统计汇总查询完成");
@@ -823,86 +634,12 @@ public class DailyBillServiceImpl extends ServiceImpl<DailyBillMapper, DailyBill
     }
 
     /**
-     * 计算基数返利金额（估算）
-     * @param billList 账单列表
-     * @return 返利金额总和
-     */
-    private BigDecimal calculateBaseRebate(List<DailyBill> billList) {
-        if (billList == null || billList.isEmpty()) {
-            return BigDecimal.ZERO;
-        }
-
-        // 获取所有基数返利政策
-        List<Policy> rebatePolicies = policyService.getBaseRebatePolicies();
-        if (rebatePolicies == null || rebatePolicies.isEmpty()) {
-            log.info("未找到基数返利政策");
-            return BigDecimal.ZERO;
-        }
-
-        log.info("找到{}条基数返利政策", rebatePolicies.size());
-
-        BigDecimal totalRebate = BigDecimal.ZERO;
-
-        // 遍历每条政策，计算符合条件的返利
-        for (Policy policy : rebatePolicies) {
-            BigDecimal weightLeft = policy.getWeightLeft();
-            BigDecimal weightRight = policy.getWeightRight();
-            BigDecimal baseAmount = policy.getBaseAmount() != null ? policy.getBaseAmount() : BigDecimal.ZERO;
-            BigDecimal amount = policy.getAmount() != null ? policy.getAmount() : BigDecimal.ZERO;
-
-            // 统计符合条件的运单数量
-            long count = billList.stream()
-                    .filter(bill -> {
-                        BigDecimal chargeWeight = bill.getChargeWeight();
-                        if (chargeWeight == null) {
-                            return false;
-                        }
-                        // 重量 >= weightLeft 且 < weightRight
-                        boolean leftCondition = weightLeft == null || chargeWeight.compareTo(weightLeft) >= 0;
-                        boolean rightCondition = weightRight == null || chargeWeight.compareTo(weightRight) < 0;
-                        return leftCondition && rightCondition;
-                    })
-                    .count();
-
-            if (count > 0) {
-                // 返利 = (数量 - 基数) * 返利金额
-                // 只有超出基数部分才计算返利
-                long baseCount = baseAmount.longValue();
-                long exceedCount = Math.max(0, count - baseCount);
-                BigDecimal rebate = BigDecimal.valueOf(exceedCount).multiply(amount);
-                totalRebate = totalRebate.add(rebate);
-                log.info("政策[ID={}]返利计算: 数量={}, 基数={}, 超出数量={}, 返利单价={}, 返利={}",
-                        policy.getId(), count, baseCount, exceedCount, amount, rebate);
-            }
-        }
-
-        return totalRebate;
-    }
-
-    /**
      * 计算动态返利
-     * 规则：统计0-3kg的运单数量，根据数量匹配动态返利政策区间，返利 = 数量 × 返利金额
-     * @param billList 运单列表（已排除圣强、程志远）
+     * 规则：根据0-3kg的运单数量匹配动态返利政策区间，返利 = 数量 × 返利金额
+     * @param weight0To3Count 0-3kg 运单数量（已排除圣强、程志远）
      * @return 动态返利金额
      */
-    private BigDecimal calculateDynamicRebate(List<DailyBill> billList) {
-        if (billList == null || billList.isEmpty()) {
-            log.info("运单列表为空，跳过动态返利计算");
-            return BigDecimal.ZERO;
-        }
-
-        // 统计0-3kg的运单数量
-        long weight0To3Count = billList.stream()
-                .filter(bill -> {
-                    BigDecimal chargeWeight = bill.getChargeWeight();
-                    if (chargeWeight == null) {
-                        return false;
-                    }
-                    // 0 <= 重量 < 3kg
-                    return chargeWeight.compareTo(BigDecimal.ZERO) >= 0 && chargeWeight.compareTo(BigDecimal.valueOf(3)) < 0;
-                })
-                .count();
-
+    private BigDecimal calculateDynamicRebate(long weight0To3Count) {
         log.info("0-3kg运单数量: {}", weight0To3Count);
 
         if (weight0To3Count <= 0) {
